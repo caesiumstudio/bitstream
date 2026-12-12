@@ -1,7 +1,7 @@
 {
-  "versionCode": 19,
-  "versionName": "19",
+  "versionCode": 20,
+  "versionName": "20",
   "apkUrl": "https://github.com/caesiumstudio/bitstream/releases/latest/download/app-release.apk",
-  "sha256": "2c640e8be97a1e338dea3f092feb8be9817fcc50a5a0b0a544d0a045f77c962b",
+  "sha256": "7eeb5cf0c7a314475501cd973ededd234347d8ef7c88d0dd26a4500bc6387c04",
   "changelog": ""
 }
