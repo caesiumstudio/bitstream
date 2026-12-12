@@ -26,8 +26,8 @@ android {
         applicationId = "com.caesiumstudio.bitstream"
         minSdk = 21
         targetSdk = 36
-        versionCode = 15
-        versionName = "15"
+        versionCode = 16
+        versionName = "16"
     }
 
     signingConfigs {
