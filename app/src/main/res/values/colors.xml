@@ -1,4 +1,7 @@
 <resources>
+    <!-- Launcher icon background (matches the app logo card navy) -->
+    <color name="ic_launcher_background">#000B2E</color>
+
     <!-- Background gradient endpoints -->
     <color name="background_gradient_start">#000000</color>
     <color name="background_gradient_end">#141414</color>

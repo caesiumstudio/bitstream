@@ -53,6 +53,8 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
     private lateinit var tvCursorSpeed: TextView
     private lateinit var tvScrollSpeed: TextView
     private lateinit var tvCheckUpdates: TextView
+    private lateinit var tvAnalytics: TextView
+    private lateinit var tvVersion: TextView
 
     override fun onCreateView(
         inflater: LayoutInflater,
@@ -76,6 +78,8 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
         tvCursorSpeed = view.findViewById(R.id.setting_cursor_speed)
         tvScrollSpeed = view.findViewById(R.id.setting_scroll_speed)
         tvCheckUpdates = view.findViewById(R.id.setting_check_updates)
+        tvAnalytics = view.findViewById(R.id.setting_analytics)
+        tvVersion = view.findViewById(R.id.setting_version)
 
         setupNav()
         setupGrid()
@@ -215,7 +219,7 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
                 if (!isAdded) return@post
                 progressDialog.dismiss()
                 if (apkFile != null) {
-                    handleInstall(apkFile)
+                    handleInstall(apkFile, info)
                 } else {
                     Analytics.track("update_download_failed")
                     AlertDialog.Builder(requireContext())
@@ -228,8 +232,21 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
         }
     }
 
-    private fun handleInstall(apkFile: File) {
+    private fun handleInstall(apkFile: File, info: AppUpdateChecker.UpdateInfo) {
         val ctx = requireContext()
+
+        // Verify integrity + signing certificate BEFORE installing anything.
+        if (!AppUpdateChecker.verifyApk(ctx, apkFile, info.sha256)) {
+            Analytics.track("update_verify_failed", info.versionName)
+            apkFile.delete()
+            AlertDialog.Builder(ctx)
+                .setTitle(R.string.update_failed_title)
+                .setMessage(R.string.update_verify_failed_msg)
+                .setPositiveButton(android.R.string.ok, null)
+                .show()
+            return
+        }
+
         if (AppUpdateChecker.canInstallUnknownSources(ctx)) {
             Analytics.track("update_install_started")
             AppUpdateChecker.installApk(ctx, apkFile)
@@ -383,14 +400,8 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
     override fun onSiteConfirmed(url: String, existingId: Long?) {
         if (existingId != null) {
             val existing = repo.loadSites().firstOrNull { it.id == existingId } ?: return
-            val normalized =
-                if (url.startsWith("http://") || url.startsWith("https://")) url else "https://$url"
-            val host = try {
-                val h = android.net.Uri.parse(normalized).host?.removePrefix("www.") ?: url
-                h.substringBefore(".").replaceFirstChar { it.uppercaseChar() }
-            } catch (_: Exception) {
-                url
-            }
+            val normalized = SiteRepository.normalizeUrl(url)
+            val host = SiteRepository.extractDisplayName(normalized)
             repo.updateSite(existing.copy(url = normalized, displayName = host))
             Analytics.track("site_edited", host)
         } else {
@@ -420,6 +431,18 @@ class MainFragment : Fragment(), AddSiteDialogFragment.Listener {
         tvCheckUpdates.setOnClickListener {
             checkForUpdatesManually()
         }
+        tvAnalytics.setOnClickListener {
+            val newValue = !Analytics.isEnabled(requireContext())
+            Analytics.setEnabled(requireContext(), newValue)
+            updateAnalyticsLabel()
+        }
+        updateAnalyticsLabel()
+        tvVersion.text = "Version ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+    }
+
+    private fun updateAnalyticsLabel() {
+        val on = Analytics.isEnabled(requireContext())
+        tvAnalytics.text = "Anonymous Usage Analytics: ${if (on) "On" else "Off"}"
     }
 
     private fun refreshSettingsLabels() {

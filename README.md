@@ -16,7 +16,7 @@ Tired of juggling multiple apps, logging in repeatedly, or hunting through clutt
 - **Works with any site** — if it has a URL, it works in BitStream
 - **Built for Android TV** — D-pad navigation, TV-scale UI, no touch required
 - **Ad-free browsing** — built-in ad blocker keeps your stream clean
-- **Lightweight** — under 5 MB, no background services, no trackers
+- **Lightweight** — under 5 MB, no background services
 
 ---
 
@@ -76,7 +76,16 @@ Dial in pointer speed and scroll speed to match your remote and your preference.
 - [Kotlin](https://kotlinlang.org/) — 100% Kotlin codebase
 - [AndroidX Leanback](https://developer.android.com/jetpack/androidx/releases/leanback) — TV-optimized UI components
 - [Glide](https://github.com/bumptech/glide) — fast favicon loading
-- [Media3 / ExoPlayer](https://developer.android.com/media/media3) — media playback engine
+- Android System WebView — the browsing engine each site runs in
+
+---
+
+## Privacy
+
+BitStream collects **anonymous usage analytics** by default: coarse events such as
+screen views, feature usage, and the *domains* (not full URLs) you open. No account,
+device identifier, or personal data is sent. You can turn analytics off at any time in
+**Settings → Privacy → Anonymous Usage Analytics**.
 
 ---
 

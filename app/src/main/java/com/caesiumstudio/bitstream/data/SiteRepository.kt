@@ -65,23 +65,9 @@ class SiteRepository(context: Context) {
         prefs.edit().putString(KEY_SITES, array.toString()).apply()
     }
 
-    private fun normalizeUrl(url: String): String {
-        return when {
-            url.startsWith("http://") || url.startsWith("https://") -> url
-            else -> "https://$url"
-        }
-    }
+    private fun normalizeUrl(url: String): String = Companion.normalizeUrl(url)
 
-    private fun extractDisplayName(url: String): String {
-        return try {
-            val host = Uri.parse(url).host ?: return url
-            val noWww = host.removePrefix("www.")
-            val name = noWww.substringBefore(".")
-            name.replaceFirstChar { it.uppercaseChar() }
-        } catch (e: Exception) {
-            url
-        }
-    }
+    private fun extractDisplayName(url: String): String = Companion.extractDisplayName(url)
 
     fun toggleFavorite(id: Long) {
         val sites = loadSites().toMutableList()
@@ -163,5 +149,31 @@ class SiteRepository(context: Context) {
     companion object {
         private const val PREFS_NAME = "bitstream_sites"
         private const val KEY_SITES = "sites"
+
+        /**
+         * Normalizes a user-entered URL: adds a scheme when missing and upgrades
+         * plain http:// to https:// (cleartext is also blocked by the network
+         * security config, so this keeps stored URLs consistent with that).
+         */
+        fun normalizeUrl(url: String): String {
+            val trimmed = url.trim()
+            return when {
+                trimmed.startsWith("https://", ignoreCase = true) -> trimmed
+                trimmed.startsWith("http://", ignoreCase = true) ->
+                    "https://" + trimmed.substring("http://".length)
+                else -> "https://$trimmed"
+            }
+        }
+
+        fun extractDisplayName(url: String): String {
+            return try {
+                val host = Uri.parse(url).host ?: return url
+                val noWww = host.removePrefix("www.")
+                val name = noWww.substringBefore(".")
+                name.replaceFirstChar { it.uppercaseChar() }
+            } catch (e: Exception) {
+                url
+            }
+        }
     }
 }

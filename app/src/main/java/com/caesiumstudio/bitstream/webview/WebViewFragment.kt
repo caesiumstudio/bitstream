@@ -11,6 +11,8 @@ import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -150,6 +152,9 @@ class WebViewFragment : Fragment() {
             builtInZoomControls = false
             setGeolocationEnabled(false)
             allowFileAccess = false
+            // Pop-up / new-window defense: reject scripted window.open at the engine level.
+            setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
             @Suppress("DEPRECATION")
             mediaPlaybackRequiresUserGesture = false
             userAgentString =
@@ -339,8 +344,11 @@ class WebViewFragment : Fragment() {
             KeyEvent.KEYCODE_DPAD_RIGHT -> "right"
             else -> ""
         }
+        // Pass dir as a properly-escaped JS string literal rather than raw interpolation.
+        val dirLiteral = org.json.JSONObject.quote(dir)
         val js = """
             (function() {
+                var DIR = $dirLiteral;
                 var focusable = Array.from(document.querySelectorAll(
                     'a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="gridcell"], [role="menuitem"], [role="option"]'
                 )).filter(function(el) {
@@ -350,7 +358,7 @@ class WebViewFragment : Fragment() {
                 if (!focusable.length) return;
                 var cur = document.activeElement;
                 var cr = (cur && cur !== document.body) ? cur.getBoundingClientRect() : null;
-                if (!cr || '$dir' === '') {
+                if (!cr || DIR === '') {
                     focusable[0].focus();
                     focusable[0].scrollIntoView({block:'nearest', behavior:'smooth'});
                     return;
@@ -362,8 +370,8 @@ class WebViewFragment : Fragment() {
                     var r = el.getBoundingClientRect();
                     var cx = r.left + r.width / 2, cy = r.top + r.height / 2;
                     var dx = cx - ocx, dy = cy - ocy;
-                    var inDir = ('$dir' === 'down' && dy > 0) || ('$dir' === 'up' && dy < 0) ||
-                                ('$dir' === 'right' && dx > 0) || ('$dir' === 'left' && dx < 0);
+                    var inDir = (DIR === 'down' && dy > 0) || (DIR === 'up' && dy < 0) ||
+                                (DIR === 'right' && dx > 0) || (DIR === 'left' && dx < 0);
                     if (!inDir) return;
                     var dist = dx * dx + dy * dy;
                     if (dist < bestScore) { bestScore = dist; best = el; }
@@ -388,7 +396,10 @@ class WebViewFragment : Fragment() {
     fun goBack() = webView.goBack()
 
     fun dismissKeyboardAndRestoreFocus() {
-        webView.evaluateJavascript("document.activeElement.blur()", null)
+        webView.evaluateJavascript(
+            "(function(){ if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); })();",
+            null
+        )
     }
 
     private inner class BitStreamWebViewClient : WebViewClient() {
@@ -407,7 +418,40 @@ class WebViewFragment : Fragment() {
         override fun shouldOverrideUrlLoading(
             view: WebView,
             request: WebResourceRequest
-        ): Boolean = AdBlocker.shouldBlock(request.url.toString())
+        ): Boolean {
+            val url = request.url.toString()
+
+            // 1. Known ad/tracker destination — always block.
+            if (AdBlocker.shouldBlock(url)) return true
+
+            // 2. Main-frame navigation with no user gesture = scripted redirect /
+            //    pop-under. Block it; genuine clicks carry a gesture.
+            val isRedirect = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N &&
+                request.isRedirect
+            if (request.isForMainFrame && !request.hasGesture() && isRedirect) {
+                // Only block when it leaves the current site — in-site redirects
+                // (login hops, CDN shuffles) are legitimate and stay allowed.
+                val current = view.url?.let { host(it) }
+                val target = host(url)
+                if (current != null && target != null && !sameSite(current, target)) {
+                    Analytics.track("popup_blocked", target)
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun host(url: String): String? =
+            try { android.net.Uri.parse(url).host?.lowercase()?.removePrefix("www.") } catch (_: Exception) { null }
+
+        // Compare the registrable-ish domain (last two labels) so sub.example.com
+        // and example.com count as the same site.
+        private fun sameSite(a: String, b: String): Boolean {
+            if (a == b) return true
+            val ap = a.split(".").takeLast(2).joinToString(".")
+            val bp = b.split(".").takeLast(2).joinToString(".")
+            return ap == bp
+        }
 
         override fun onPageStarted(view: WebView, url: String, favicon: android.graphics.Bitmap?) {
             progressBar.visibility = View.VISIBLE
@@ -487,6 +531,41 @@ class WebViewFragment : Fragment() {
             isUserGesture: Boolean,
             resultMsg: android.os.Message?
         ): Boolean = false
+
+        // --- Suppress native JS dialogs that ad/redirect scripts fire on click ---
+        // We auto-dismiss rather than show the system dialog, so a tap on a video
+        // tile can't be hijacked by alert()/confirm()/prompt()/onbeforeunload pop-ups.
+
+        override fun onJsAlert(
+            view: WebView?, url: String?, message: String?, result: JsResult?
+        ): Boolean {
+            result?.cancel()
+            return true
+        }
+
+        override fun onJsConfirm(
+            view: WebView?, url: String?, message: String?, result: JsResult?
+        ): Boolean {
+            // Deny by default — an unprompted confirm() on click is almost always an ad gate.
+            result?.cancel()
+            return true
+        }
+
+        override fun onJsPrompt(
+            view: WebView?, url: String?, message: String?, defaultValue: String?,
+            result: JsPromptResult?
+        ): Boolean {
+            result?.cancel()
+            return true
+        }
+
+        override fun onJsBeforeUnload(
+            view: WebView?, url: String?, message: String?, result: JsResult?
+        ): Boolean {
+            // Allow the page to leave without the "Are you sure?" interrupt.
+            result?.confirm()
+            return true
+        }
     }
 
     private fun injectScriptlets() {
@@ -495,8 +574,29 @@ class WebViewFragment : Fragment() {
                 if (window.__psScriptletsInjected) return;
                 window.__psScriptletsInjected = true;
 
-                // Block pop-ups and new windows
-                window.open = function() { return null; };
+                // Block pop-ups and new windows. Lock the property so pages can't
+                // restore their own window.open by reassigning it.
+                try {
+                    Object.defineProperty(window, 'open', {
+                        value: function() { return null; },
+                        writable: false, configurable: false
+                    });
+                } catch(e) { window.open = function() { return null; }; }
+
+                // Neutralize onbeforeunload "Are you sure you want to leave?" dialogs.
+                try {
+                    Object.defineProperty(window, 'onbeforeunload', {
+                        get: function() { return null; },
+                        set: function() {},
+                        configurable: false
+                    });
+                } catch(e) {}
+                // Also swallow beforeunload listeners added via addEventListener.
+                var _origAdd = window.addEventListener;
+                window.addEventListener = function(type) {
+                    if (type === 'beforeunload') return;
+                    return _origAdd.apply(this, arguments);
+                };
 
                 // Neutralize document.write (used to inject ad iframes)
                 var _origWrite = document.write.bind(document);
@@ -652,6 +752,14 @@ class WebViewFragment : Fragment() {
     override fun onDestroyView() {
         handler.removeCallbacks(repeatRunnable)
         handler.removeCallbacks(edgeScrollRunnable)
+        // Detach and tear down the WebView safely before destroying it to avoid
+        // "WebView.destroy() called while still attached" crashes/leaks.
+        webView.stopLoading()
+        webView.loadUrl("about:blank")
+        webView.webViewClient = WebViewClient()
+        webView.webChromeClient = null
+        (webView.parent as? ViewGroup)?.removeView(webView)
+        webView.removeAllViews()
         webView.destroy()
         super.onDestroyView()
     }
