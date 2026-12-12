@@ -1,6 +1,18 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
 }
+
+// Load signing credentials from a gitignored keystore.properties file (never commit secrets).
+// Expected keys: storeFile, storePassword, keyAlias, keyPassword
+val keystorePropertiesFile = rootProject.file("keystore.properties")
+val keystoreProperties = Properties().apply {
+    if (keystorePropertiesFile.exists()) {
+        keystorePropertiesFile.inputStream().use { load(it) }
+    }
+}
+val hasReleaseSigning = keystoreProperties.getProperty("storeFile") != null
 
 android {
     namespace = "com.caesiumstudio.bitstream"
@@ -14,23 +26,30 @@ android {
         applicationId = "com.caesiumstudio.bitstream"
         minSdk = 21
         targetSdk = 36
-        versionCode = 14
-        versionName = "14"
+        versionCode = 15
+        versionName = "15"
     }
 
     signingConfigs {
-        create("release") {
-            storeFile = file("/Users/D059976/Store/Projects/VSCode/cstools/ApkSigningKeys/Linux/AndroidKeyStore/BrokenStream/keystore.jks")
-            storePassword = "ravi#1987"
-            keyAlias = "rkskey"
-            keyPassword = "ravi#1987"
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystoreProperties.getProperty("storeFile"))
+                storePassword = keystoreProperties.getProperty("storePassword")
+                keyAlias = keystoreProperties.getProperty("keyAlias")
+                keyPassword = keystoreProperties.getProperty("keyPassword")
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            // Only wire up release signing when keystore.properties is present
+            // (e.g. local release builds / CI). Otherwise the build still succeeds unsigned.
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -48,4 +67,6 @@ dependencies {
     implementation(libs.androidx.leanback)
     implementation(libs.glide)
     implementation(libs.androidx.lifecycle.runtime.ktx)
+
+    testImplementation("junit:junit:4.13.2")
 }
